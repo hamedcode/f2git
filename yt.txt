@@ -1,7 +1,1 @@
-https://github.com/hamedcode/f2git/releases/download/media-180/euro_domination_8_cd1.mp4
-
-https://github.com/hamedcode/f2git/releases/download/media-180/euro_domination_8_cd2.mp4
-
-https://github.com/hamedcode/f2git/releases/download/media-181/euro_domination_3_cd1.mp4
-
-https://github.com/hamedcode/f2git/releases/download/media-181/euro_domination_3_cd2.mp4
+https://github.com/hamedcode/f2git/blob/main/zip.txt
