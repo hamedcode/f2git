@@ -1,3 +1,4 @@
+
 name: 2 - Single ZIP
 
 on:
@@ -7,9 +8,28 @@ on:
         description: "Max archive size per part in MB (e.g. 950)"
         required: false
         default: "950"
+        type: string
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      delete_old_releases:
+        description: "Delete previous releases before creating a new one?"
+        required: false
+        default: false
+        type: boolean
+
+      enable_password:
+        description: "Enable archive password protection?"
+        required: false
+        default: false
+        type: boolean
+
+      archive_password:
+        description: "Enter archive password (used only if protection is enabled)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   process:
@@ -35,52 +55,80 @@ jobs:
       - name: Run downloader
         run: python download_all.py
 
-      # 🧹 حذف releaseهای قبلی
-      - name: Delete old releases
-        run: |
-          gh release list --json tagName -q '.[].tagName' | while read tag; do
-            if [ ! -z "$tag" ]; then
-              echo "Deleting release: $tag"
-              gh release delete "$tag" -y || true
-            fi
-          done
+      # 📦 Create 7z multi-part archive
+      - name: Create 7z archive
+        id: archive
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAX_SIZE_MB: ${{ inputs.max_size_mb }}
+          ENABLE_PASSWORD: ${{ inputs.enable_password }}
+          ARCHIVE_PASSWORD: ${{ inputs.archive_password }}
+        run: |
+          set -e
 
-      # 📦 ساخت آرشیو 7z (multi-part واقعی)
-      - name: Create 7z archive (multi-part safe)
-        env:
-          ZIP_PASSWORD: ${{ secrets.ZIP_PASSWORD }}
-        run: |
-          if [ "$(find downloads -type f | wc -l)" -eq 0 ]; then
+          mkdir -p zipped
+
+          if [ ! -d downloads ] || [ "$(find downloads -type f | wc -l)" -eq 0 ]; then
             echo "No files downloaded."
+            echo "has_files=false" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          if ! [[ "$MAX_SIZE_MB" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid archive size: $MAX_SIZE_MB"
+            exit 1
+          fi
+
+          if [ "$ENABLE_PASSWORD" = "true" ] && [ -z "$ARCHIVE_PASSWORD" ]; then
+            echo "Error: Password protection is enabled but no password was entered."
+            exit 1
           fi
 
           TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
           ARCHIVE_NAME="zipped/${TIMESTAMP}.7z"
 
-          mkdir -p zipped
-
-          MAX_MB=${{ github.event.inputs.max_size_mb }}
-
           cd downloads
 
-          # ساخت آرشیو multi-part واقعی
-          7z a -t7z -m0=lzma2 -mx=9 \
-            -v${MAX_MB}m \
-            -p"$ZIP_PASSWORD" \
-            "../$ARCHIVE_NAME" \
-            .
+          if [ "$ENABLE_PASSWORD" = "true" ]; then
+            7z a -t7z -m0=lzma2 -mx=9 \
+              -v"${MAX_SIZE_MB}m" \
+              -p"$ARCHIVE_PASSWORD" \
+              -mhe=on \
+              "../$ARCHIVE_NAME" \
+              .
+          else
+            7z a -t7z -m0=lzma2 -mx=9 \
+              -v"${MAX_SIZE_MB}m" \
+              "../$ARCHIVE_NAME" \
+              .
+          fi
 
-          echo "ARCHIVE_BASENAME=$ARCHIVE_NAME" >> $GITHUB_ENV
-          echo "TIMESTAMP=$TIMESTAMP" >> $GITHUB_ENV
+          echo "has_files=true" >> "$GITHUB_OUTPUT"
+          echo "Archive created successfully."
 
-      # 🚀 ساخت Release
+      # 🧹 Delete previous releases (optional)
+      - name: Delete old releases
+        if: steps.archive.outputs.has_files == 'true' && inputs.delete_old_releases == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Deleting previous releases..."
+
+          gh release list --limit 1000 --json tagName --jq '.[].tagName' |
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              echo "Deleting release: $tag"
+              gh release delete "$tag" --yes
+            fi
+          done
+
+          echo "Previous releases deleted."
+
+      # 🚀 Create new Release
       - name: Create Release
+        if: steps.archive.outputs.has_files == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: release-${{ github.run_number }}
+          tag_name: release-${{ github.run_number }}-${{ github.run_attempt }}
           name: Single Archive Release ${{ github.run_number }}
           files: zipped/*
         env:
